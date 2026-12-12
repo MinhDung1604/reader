@@ -49,13 +49,20 @@ phone / any browser ──HTTPS──> Tailscale Funnel ──> Windows PC ─�
 
 Because the Funnel is started with `--bg`, it keeps running in the background; it isn't tied to `./run-reader.sh`. The URL works whenever the PC is on and the app is running.
 
-**Important: Funnel is public.** Unlike `tailscale serve`, which is limited to my own devices, anyone who has the URL can open the reader. The app currently has no login of its own (see limitations), so I only host files I own and don't share the link. Planned fix: switch to `tailscale serve` (tailnet-only) or add authentication before exposing it again.
+**Important: Funnel is public.** Unlike `tailscale serve`, which is limited to my own devices, anyone who has the URL can open the reader. The app currently has no login of its own (see limitations), so I only host files I own and don't share the link. Planned fix: add authentication (see [Roadmap](#roadmap)) or switch to `tailscale serve` (tailnet-only).
 
 What I learned: WSL2 sits behind its own virtual NAT, so "which machine is this port actually on?" matters (I also went through Windows firewall rules and `netsh portproxy` while debugging reachability). Running Tailscale on the Windows side avoids a second network daemon inside WSL, and Funnel avoids router port forwarding entirely.
 
-### Where this is going
+## Roadmap
 
-The plan is to move the service to a dedicated always-on computer at home and manage it like a small server: run it under systemd or Docker, keep the library on that machine, and use it as a base for other homelab services behind the same tailnet.
+The frontend is deliberately basic: the point of this project is the backend and networking side, so that's where I'll spend the effort.
+
+- [ ] **Login and authentication**: password login with hashed passwords (argon2/bcrypt), session cookies or JWTs, protected API routes, and rate limiting on login attempts. This is the first priority since the app is currently exposed through Funnel.
+- [ ] **Authorization**: per-user libraries and per-user reading progress stored on the server, so progress syncs between devices.
+- [ ] **HTTPS and security headers**: understand what Funnel terminates for me versus what the app is responsible for.
+- [ ] **Move to a dedicated home server**: run it on a separate always-on machine and manage it like a small server, using systemd or Docker, with logs and automatic restarts.
+- [ ] **Homelab base**: host other services behind the same tailnet and try a reverse proxy such as Caddy or Nginx.
+- [ ] **Basic ops**: backups of the library and database, simple monitoring, and CI that runs the tests on each push.
 
 ## Running it locally
 
@@ -92,7 +99,7 @@ The tests build a throwaway CBZ and PDF, so no real library is needed.
 
 ## Known limitations
 
-- No authentication. While exposed via Tailscale Funnel, anyone with the URL can read the library. Next step: tailnet-only access with `tailscale serve`, or a login layer.
+- No authentication. While exposed via Tailscale Funnel, anyone with the URL can read the library. Next step: a login layer (see [Roadmap](#roadmap)).
 - Reading progress lives in each browser's `localStorage`, so it doesn't sync between devices.
 - The library is not included. I only run it with files I own or have the right to read.
 
