@@ -1,0 +1,124 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 12px; }
+  body.dark { background: #121212; color: #e0e0e0; }
+  body.dark a { color: #8ab4f8; }
+  body.dark #pg { filter: invert(0.9) hue-rotate(180deg); }
+  #pg { max-width: 100%; max-height: 92vh; width: auto; display: block; margin: 0 auto; user-select: none; }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  button { background: none; border: 1px solid currentColor; color: inherit; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
+</style>
+
+<div class="bar">
+  <span id="nav"></span>
+  <button id="darkBtn">dark</button>
+</div>
+
+<div id="manga" hidden></div>
+<div id="parts" hidden></div>
+<div id="reader" hidden>
+  <img id="pg">
+</div>
+
+<script>
+  const SIZE = 50;
+  let name, part, total, start, end, i, touchX = 0, touchY = 0;
+
+  function url(k) { return `/manga/${encodeURIComponent(name)}/${k}?v=3`; }
+
+  // 1. Dark mode toggle (persisted)
+  if (localStorage.dark === "1") document.body.classList.add("dark");
+  darkBtn.onclick = () => {
+    const on = document.body.classList.toggle("dark");
+    localStorage.dark = on ? "1" : "0";
+  };
+
+  window.onhashchange = route;
+  route();
+
+  async function route() {
+    const [n, p, pgNum] = location.hash.slice(1).split("/").map(decodeURIComponent);
+    manga.hidden = parts.hidden = reader.hidden = true;
+    nav.innerHTML = "";
+    if (!n) return showManga();
+    name = n;
+    total = (await (await fetch(`/manga/${encodeURIComponent(name)}`)).json()).pages;
+    if (p === undefined) return showParts();
+    showReader(Number(p), pgNum !== undefined ? Number(pgNum) : undefined);
+  }
+
+  async function showManga() {
+    manga.hidden = false;
+    const names = await (await fetch("/manga")).json();
+    const last = JSON.parse(localStorage.getItem("lastRead") || "null");
+
+    let html = last && names.includes(last.name)
+      ? `<p><b>Continue:</b> <a href="#${encodeURIComponent(last.name)}/${last.part}/${last.i}">${last.name} (p. ${last.i + 1})</a></p><hr>`
+      : "";
+
+    html += names.map(n => {
+      const saved = JSON.parse(localStorage.getItem(`prog:${n}`) || "null");
+      const pct = saved ? ` <small>(${Math.round(((saved.i + 1) / saved.total) * 100)}%)</small>` : "";
+      return `<p><a href="#${encodeURIComponent(n)}">${n}</a>${pct}</p>`;
+    }).join("");
+
+    manga.innerHTML = html;
+  }
+
+  function showParts() {
+    parts.hidden = false;
+    nav.innerHTML = `<a href="#">go back</a>`;
+    let html = "";
+    for (let p = 0; p * SIZE < total; p++) {
+      html += `<p><a href="#${encodeURIComponent(name)}/${p}">part ${p + 1}</a></p>`;
+    }
+    parts.innerHTML = html;
+  }
+
+  function showReader(p, savedPage) {
+    reader.hidden = false;
+    part = p;
+    start = p * SIZE;
+    end = Math.min(start + SIZE, total);
+    i = savedPage !== undefined ? Math.max(start, Math.min(savedPage, end - 1)) : start;
+    showPage();
+  }
+
+  function showPage() {
+    pg.src = url(i);
+    if (i + 1 < end) new Image().src = url(i + 1);
+
+    nav.innerHTML = `<a href="#${encodeURIComponent(name)}">go back</a> &nbsp; <span id="count" style="cursor:pointer" title="Click to jump">${i - start + 1} / ${end - start}</span>`;
+    count.onclick = () => {
+      const target = Number(prompt(`Jump to page (1 - ${end - start}):`));
+      if (target >= 1 && target <= end - start) { i = start + target - 1; showPage(); }
+    };
+
+    // 2. Save progress & sync URL silently
+    history.replaceState(null, "", `#${encodeURIComponent(name)}/${part}/${i}`);
+    localStorage.setItem(`prog:${name}`, JSON.stringify({ part, i, total }));
+    localStorage.setItem("lastRead", JSON.stringify({ name, part, i }));
+  }
+
+  function step(dir) {
+    if (reader.hidden) return;
+    i = Math.max(start, Math.min(i + dir, end - 1));
+    showPage();
+  }
+
+  // 3. Click, Keyboard, and Swipe navigation
+  pg.onclick = e => step(e.clientX > innerWidth / 2 ? 1 : -1);
+
+  window.onkeydown = e => {
+    if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); step(1); }
+    if (e.key === "ArrowLeft") step(-1);
+  };
+
+  pg.ontouchstart = e => { touchX = e.touches[0].clientX; touchY = e.touches[0].clientY; };
+  pg.ontouchend = e => {
+    const dx = e.changedTouches[0].clientX - touchX;
+    const dy = e.changedTouches[0].clientY - touchY;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+  };
+</script>
