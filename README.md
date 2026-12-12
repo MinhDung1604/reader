@@ -1,56 +1,79 @@
 # Reader
 
-A lightweight, self-hosted web reader for manga and books. Drop `.cbz` and `.pdf` files into a folder and read them in any browser, on desktop or phone, with your place saved automatically.
+A small self-hosted reader for my manga and book library (`.cbz` and `.pdf`), built as a hands-on way to learn how web services and networking fit together.
 
-The backend is a small [FastAPI](https://fastapi.tiangolo.com/) service that renders pages on demand. The frontend is a single dependency-free HTML file.
+**This is a personal learning project, not a polished product.** I built it to practise writing a small web API, serving it to my own devices from anywhere, and to start a path toward homelabbing: eventually moving it onto a separate always-on machine at home. You're welcome to read the code or borrow ideas, but it's not meant to be cloned and deployed by anyone else.
+
+## What I wanted to learn
+
+- Designing a small HTTP API and the frontend that consumes it (FastAPI + a single static HTML file, no build step).
+- Serving binary content efficiently: streaming images from inside zip archives, rendering PDF pages on demand, cache headers, prefetching the next page.
+- How to reach a service on my own machine from my phone, safely, without opening router ports. I tried two ways (see [Networking](#networking-how-i-reach-it-from-anywhere)).
+- Handling untrusted input: titles are only served if they match a file actually present in the library, so a crafted URL can't walk the filesystem.
+- Basic testing with pytest and keeping secrets and personal content out of the repo.
 
 ## Features
 
-- **CBZ and PDF support**: CBZ pages are streamed straight from the archive. PDF pages are rasterised on the fly with [PyMuPDF](https://pymupdf.readthedocs.io/) at 150 DPI.
-- **Natural page ordering**: `page2` sorts before `page10`, so poorly named archives still read correctly.
-- **Resume where you left off**: progress per title and a "Continue" link are stored in the browser's `localStorage`.
-- **Chunked reading**: long titles are split into parts of 50 pages for easier navigation.
-- **Comfortable controls**: click left/right, arrow keys or space, touch swipe, and click the page counter to jump to a page.
-- **Dark mode**: toggle is remembered between visits.
-- **Fast**: the next page is prefetched and page responses are cacheable.
-- **Remote access ready**: works behind a tunnel such as [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) to read from your phone.
+- CBZ and PDF support (PDF pages rasterised with [PyMuPDF](https://pymupdf.readthedocs.io/) at 150 DPI)
+- Natural page ordering, so `page2` comes before `page10`
+- Resume where I left off: per-title progress and a "Continue" link, stored in `localStorage`
+- Long titles split into 50-page parts
+- Click, arrow keys/space, touch-swipe navigation, and click-to-jump on the page counter
+- Persistent dark mode
 
-## Quick start
+## Networking: how I reach it from anywhere
+
+The app listens on port 8000 on my machine. The goal is to use it from my phone on any network without port forwarding on my router or exposing it to the public internet.
+
+### First attempt: Cloudflare quick tunnel
+
+`cloudflared tunnel --url http://127.0.0.1:8000` gives a temporary public `trycloudflare.com` URL in one command. It's great for a quick test, but the URL changes each run and anyone who has it can open the app, since there's no authentication.
+
+### Current setup: Tailscale
+
+[Tailscale](https://tailscale.com/) builds a private WireGuard-based network (a "tailnet") between my own devices. Nothing is exposed publicly, and only devices signed in to my account can reach the reader.
+
+1. Install Tailscale on the machine running the reader and on my phone, and sign in to the same account.
+2. Start the app. By default uvicorn only listens on loopback, so either:
+   - bind to all interfaces and reach it at the machine's tailnet address, or
+   - keep it on loopback and let Tailscale proxy it with `tailscale serve`:
+     ```bash
+     uvicorn main:app --host 0.0.0.0 --port 8000     # option A
+     tailscale serve --bg 8000                       # option B
+     ```
+3. On the phone, open `http://<machine-name>:8000` (option A, using MagicDNS) or the `https://<machine-name>.<tailnet>.ts.net` address that `tailscale serve` prints (option B).
+
+Why Tailscale over the quick tunnel: stable address, encrypted device-to-device traffic, access limited to my own devices (so the lack of app-level login is acceptable), and no router configuration.
+
+### Where this is going
+
+The plan is to move the service to a dedicated always-on computer at home and manage it like a small server: run it under systemd or Docker, keep the library on that machine, and use it as a base for other homelab services behind the same tailnet.
+
+## Running it locally
 
 ```bash
-git clone https://github.com/<your-username>/reader.git
-cd reader
-
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-cp .env.example .env          # optional settings
-cp ~/some/book.cbz manga/     # add your own files
-
+cp .env.example .env
+# put .cbz / .pdf files in manga/
 uvicorn main:app --port 8000
 ```
 
-Open <http://localhost:8000>. `./run-reader.sh` does the last step with timestamped logs.
+Then open <http://localhost:8000>. `run-reader.sh` runs the same thing with timestamped logs.
 
 ## API
 
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/` | The reader UI |
-| GET | `/manga` | List of available titles |
-| GET | `/manga/{name}` | `{"pages": N}` for a title |
+| GET | `/manga` | Available titles |
+| GET | `/manga/{name}` | `{"pages": N}` |
 | GET | `/manga/{name}/{i}` | Page `i` (0-indexed) as an image |
 
-Only files that exist in `manga/` as `.cbz` or `.pdf` are served; any other name returns 404, which also rules out path traversal.
+`OPENAPI_URL` in `.env` can be set empty to hide the auto-generated API docs.
 
-## Configuration
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `OPENAPI_URL` | `/openapi.json` | Set to an empty value to hide the auto-generated API docs when exposing the app publicly |
-
-## Development
+## Tests
 
 ```bash
 pip install -r requirements-dev.txt
@@ -59,19 +82,11 @@ pytest
 
 The tests build a throwaway CBZ and PDF, so no real library is needed.
 
-## Project layout
+## Known limitations
 
-```
-main.py             FastAPI app: listing, page counts, page rendering
-index.html          Single-file frontend (no build step)
-run-reader.sh       Start script with timestamped logs
-tests/              pytest suite
-manga/              Your library (git-ignored)
-```
-
-## Notes
-
-The app has no authentication. If you expose it to the internet, put it behind an access layer (for example Cloudflare Access) and only host files you have the right to read.
+- No authentication. It relies on the private network (Tailscale) for access control.
+- Reading progress lives in each browser's `localStorage`, so it doesn't sync between devices.
+- The library is not included. I only run it with files I own or have the right to read.
 
 ## License
 
