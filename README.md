@@ -29,19 +29,21 @@ The app listens on port 8000 on my machine. The goal is to use it from my phone 
 
 `cloudflared tunnel --url http://127.0.0.1:8000` gives a temporary public `trycloudflare.com` URL in one command. It's great for a quick test, but the URL changes each run and anyone who has it can open the app, since there's no authentication.
 
-### Current setup: Tailscale
+### Current setup: Tailscale on the Windows host
 
 [Tailscale](https://tailscale.com/) builds a private WireGuard-based network (a "tailnet") between my own devices. Nothing is exposed publicly, and only devices signed in to my account can reach the reader.
 
-1. Install Tailscale on the machine running the reader and on my phone, and sign in to the same account.
-2. Start the app. By default uvicorn only listens on loopback, so either:
-   - bind to all interfaces and reach it at the machine's tailnet address, or
-   - keep it on loopback and let Tailscale proxy it with `tailscale serve`:
-     ```bash
-     uvicorn main:app --host 0.0.0.0 --port 8000     # option A
-     tailscale serve --bg 8000                       # option B
-     ```
-3. On the phone, open `http://<machine-name>:8000` (option A, using MagicDNS) or the `https://<machine-name>.<tailnet>.ts.net` address that `tailscale serve` prints (option B).
+The reader runs inside WSL2 (Ubuntu) on a Windows PC. I installed the regular **Tailscale Windows app** on the PC, rather than inside WSL, and the Tailscale app on my phone, both signed in to the same account.
+
+```
+phone ──(Tailscale / WireGuard)──> Windows PC (Tailscale app) ──> WSL2 ──> uvicorn :8000
+```
+
+1. Start the app in WSL: `./run-reader.sh` (uvicorn on port 8000).
+2. WSL2 forwards ports from its Linux side to the Windows host, so the app is reachable on the PC at `localhost:8000`.
+3. On the phone, open `http://<pc-tailnet-name-or-ip>:8000`, using the PC's name or `100.x.y.z` address from the Tailscale app.
+
+What I learned from this setup: WSL2 sits behind its own virtual NAT, so "which machine is this port actually on?" matters. Running Tailscale on the Windows side avoids having to run a second network daemon inside WSL.
 
 Why Tailscale over the quick tunnel: stable address, encrypted device-to-device traffic, access limited to my own devices (so the lack of app-level login is acceptable), and no router configuration.
 
