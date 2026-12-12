@@ -8,7 +8,7 @@ A small self-hosted reader for my manga and book library (`.cbz` and `.pdf`), bu
 
 - Designing a small HTTP API and the frontend that consumes it (FastAPI + a single static HTML file, no build step).
 - Serving binary content efficiently: streaming images from inside zip archives, rendering PDF pages on demand, cache headers, prefetching the next page.
-- How to reach a service on my own machine from my phone, safely, without opening router ports. I tried two ways (see [Networking](#networking-how-i-reach-it-from-anywhere)).
+- How to reach a service on my own machine from my phone without opening router ports. I tried two ways (see [Networking](#networking-how-i-reach-it-from-anywhere)).
 - Handling untrusted input: titles are only served if they match a file actually present in the library, so a crafted URL can't walk the filesystem.
 - Basic testing with pytest and keeping secrets and personal content out of the repo.
 
@@ -29,23 +29,29 @@ The app listens on port 8000 on my machine. The goal is to use it from my phone 
 
 `cloudflared tunnel --url http://127.0.0.1:8000` gives a temporary public `trycloudflare.com` URL in one command. It's great for a quick test, but the URL changes each run and anyone who has it can open the app, since there's no authentication.
 
-### Current setup: Tailscale on the Windows host
+### Current setup: Tailscale Funnel on the Windows host
 
-[Tailscale](https://tailscale.com/) builds a private WireGuard-based network (a "tailnet") between my own devices. Nothing is exposed publicly, and only devices signed in to my account can reach the reader.
+[Tailscale](https://tailscale.com/) gives each of my devices a stable name on a private WireGuard-based network (a "tailnet"). The reader runs inside WSL2 (Ubuntu) on a Windows PC, and I installed the regular **Tailscale Windows app** on the PC rather than inside WSL.
 
-The reader runs inside WSL2 (Ubuntu) on a Windows PC. I installed the regular **Tailscale Windows app** on the PC, rather than inside WSL, and the Tailscale app on my phone, both signed in to the same account.
+From PowerShell on the Windows side:
+
+```powershell
+winget install Tailscale.Tailscale
+tailscale funnel --bg 8000
+tailscale funnel status
+```
+
+`tailscale funnel` publishes `localhost:8000` at an HTTPS URL of the form `https://<pc-name>.<tailnet>.ts.net`, with a certificate handled by Tailscale. WSL2 forwards the port from its Linux side to the Windows host, so the Funnel proxy reaches uvicorn at `localhost:8000`.
 
 ```
-phone ──(Tailscale / WireGuard)──> Windows PC (Tailscale app) ──> WSL2 ──> uvicorn :8000
+phone / any browser ──HTTPS──> Tailscale Funnel ──> Windows PC ──> WSL2 ──> uvicorn :8000
 ```
 
-1. Start the app in WSL: `./run-reader.sh` (uvicorn on port 8000).
-2. WSL2 forwards ports from its Linux side to the Windows host, so the app is reachable on the PC at `localhost:8000`.
-3. On the phone, open `http://<pc-tailnet-name-or-ip>:8000`, using the PC's name or `100.x.y.z` address from the Tailscale app.
+Because the Funnel is started with `--bg`, it keeps running in the background; it isn't tied to `./run-reader.sh`. The URL works whenever the PC is on and the app is running.
 
-What I learned from this setup: WSL2 sits behind its own virtual NAT, so "which machine is this port actually on?" matters. Running Tailscale on the Windows side avoids having to run a second network daemon inside WSL.
+**Important: Funnel is public.** Unlike `tailscale serve`, which is limited to my own devices, anyone who has the URL can open the reader. The app currently has no login of its own (see limitations), so I only host files I own and don't share the link. Planned fix: switch to `tailscale serve` (tailnet-only) or add authentication before exposing it again.
 
-Why Tailscale over the quick tunnel: stable address, encrypted device-to-device traffic, access limited to my own devices (so the lack of app-level login is acceptable), and no router configuration.
+What I learned: WSL2 sits behind its own virtual NAT, so "which machine is this port actually on?" matters (I also went through Windows firewall rules and `netsh portproxy` while debugging reachability). Running Tailscale on the Windows side avoids a second network daemon inside WSL, and Funnel avoids router port forwarding entirely.
 
 ### Where this is going
 
@@ -86,7 +92,7 @@ The tests build a throwaway CBZ and PDF, so no real library is needed.
 
 ## Known limitations
 
-- No authentication. It relies on the private network (Tailscale) for access control.
+- No authentication. While exposed via Tailscale Funnel, anyone with the URL can read the library. Next step: tailnet-only access with `tailscale serve`, or a login layer.
 - Reading progress lives in each browser's `localStorage`, so it doesn't sync between devices.
 - The library is not included. I only run it with files I own or have the right to read.
 
